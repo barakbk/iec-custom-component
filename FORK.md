@@ -1,5 +1,14 @@
 # Privacy fork of GuyKh/iec-custom-component
 
+> **Archived (2026-12-22). Use upstream [GuyKh/iec-custom-component](https://github.com/GuyKh/iec-custom-component) instead.**
+>
+> A security review found these changes add little:
+> - The login tokens, which must be stored anyway, almost certainly carry the ID number: IEC's Okta login uses `<ID>@iec.co.il` as the username, with the `profile` and `email` scopes.
+> - The Masa host (`masaapi-wa.azurewebsites.net`) authenticates with IEC tokens and returns real account data, so it is IEC's backend (or something forwarding to it), not a third party.
+> - The weekly update job ran upstream code in the same job as a token that can push to `main`, so it couldn't act as a review gate without more work.
+>
+> What protects the account is protecting the stored tokens: encrypted backups, few add-ons with file access, debug logging off.
+
 `main` is upstream's `main` plus two commits, with upstream merged in from time to time:
 1. **Privacy options** (`911dcc5`), written so upstream could take it as a pull request (defaults keep upstream's behaviour).
 2. **Fork packaging**: this file, `hacs.json` and the name in `manifest.json`. Not for upstream.
