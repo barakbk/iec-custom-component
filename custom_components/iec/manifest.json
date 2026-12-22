@@ -1,12 +1,12 @@
 {
     "domain": "iec",
-    "name": "Israel Electric Corporation (IEC)",
+    "name": "Israel Electric Corporation (IEC), privacy fork",
     "codeowners": ["@guykh"],
     "config_flow": true,
     "dependencies": ["recorder"],
-    "documentation": "https://github.com/guykh/iec-custom-component",
+    "documentation": "https://github.com/barakbk/iec-custom-component/blob/main/FORK.md",
     "iot_class": "cloud_polling",
-    "issue_tracker": "https://github.com/guykh/iec-custom-component/issues",
+    "issue_tracker": "https://github.com/barakbk/iec-custom-component/issues",
     "loggers": ["iec_api"],
     "requirements": ["iec-api==0.5.18"],
     "version": "0.0.1"
