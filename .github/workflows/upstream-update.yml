@@ -147,6 +147,9 @@ jobs:
               tests=$(cat tests.result); lint=$(cat lint.result)
               if [ "$tests" = "pass" ] && [ "$lint" = "pass" ] && [ ! -s privacy.txt ] && [ ! -s hosts.diff ]; then
                 title="Upstream $TAG: checks pass"
+                if [ "$(cat lib-old.txt)" != "$(cat lib-new.txt)" ]; then
+                  title="$title, new iec-api"
+                fi
               else
                 title="Upstream $TAG: needs a look"
               fi
