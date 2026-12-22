@@ -23,7 +23,7 @@ HACS → Custom repositories → `https://github.com/barakbk/iec-custom-componen
 
 ## Taking upstream changes
 
-**Weekly, automatically:** `.github/workflows/upstream-update.yml` runs on Sundays (and by hand from the Actions tab). When upstream publishes a new **stable** release (betas are skipped), it merges the release into a branch, runs the tests, lint and the privacy checks, and opens a pull request into `main`:
+**Weekly, automatically:** `.github/workflows/upstream-update.yml` runs on Fridays at 12:00 Israel time (and by hand from the Actions tab). When upstream publishes a new **stable** release (betas are skipped), it merges the release into a branch, runs the tests, lint and the privacy checks, and opens a pull request into `main`:
 - **"checks pass"**: read it, merge it. HACS then offers the update in Home Assistant.
 - **"needs a look"**: the table says why: failing tests, new upstream code touching the ID number or the Azure lookup, or a new `iec-api` whose list of contacted hosts changed.
 - **"merge conflict"**: merge locally (below), then close the pull request.
