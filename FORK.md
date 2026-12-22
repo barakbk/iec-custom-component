@@ -23,18 +23,25 @@ HACS → Custom repositories → `https://github.com/barakbk/iec-custom-componen
 
 ## Taking upstream changes
 
-**Routine updates:** GitHub's **Sync fork** button on the repo page merges upstream into `main` when there's no conflict. HACS then offers the update.
+**Weekly, automatically:** `.github/workflows/upstream-update.yml` runs on Sundays (and by hand from the Actions tab). When upstream publishes a new **stable** release (betas are skipped), it merges the release into a branch, runs the tests, lint and the privacy checks, and opens a pull request into `main`:
+- **"checks pass"**: read it, merge it. HACS then offers the update in Home Assistant.
+- **"needs a look"**: the table says why: failing tests, new upstream code touching the ID number or the Azure lookup, or a new `iec-api` whose list of contacted hosts changed.
+- **"merge conflict"**: merge locally (below), then close the pull request.
 
-**Merge locally and check first** when upstream bumps `iec-api` or changes `config_flow.py`, `coordinator.py`, `data_fetcher.py` or `__init__.py`, or when Sync fork reports a conflict:
+A pull request you close without merging isn't opened again for that release. Upstream's own workflows (release, automerge, tests…) are disabled in this fork, so only this one runs. GitHub pauses scheduled workflows in repos with no activity for 60 days; it emails first, and re-enabling is one click in the Actions tab.
+
+Don't use GitHub's **Sync fork** button: it merges upstream's unreleased `main`, without the checks.
+
+**Merge locally** (conflicts, or to take a release before Sunday):
 
 ```
-git fetch upstream
-git merge upstream/main
+git fetch upstream --tags
+git merge <release tag>
 python -m pytest tests
 git push origin main
 ```
 
-The checks:
+and the checks the workflow runs:
 - `grep -rn "CONF_USER_ID" custom_components/iec --include=*.py`: any new read of the ID number must handle it being absent.
 - `grep -rn "get_masa_connection_size\|get_masa_equipment\|get_masa_lookup" custom_components/iec`: any new call to the Azure host must also respect the manual connection size.
 - A new `iec-api` version: read its changes before taking it.

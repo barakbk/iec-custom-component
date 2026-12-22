@@ -1,0 +1,189 @@
+# Fork only. Weekly: if GuyKh/iec-custom-component has a new stable release,
+# merge it into a branch, run the tests and the privacy checks, and open a pull
+# request into main. HACS follows main, so nothing reaches Home Assistant until
+# the pull request is merged. See FORK.md.
+name: "Upstream update"
+
+on:
+  schedule:
+    - cron: "0 5 * * 0" # Sundays 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-update
+
+env:
+  UPSTREAM: "GuyKh/iec-custom-component"
+
+jobs:
+  update:
+    if: github.repository == 'barakbk/iec-custom-component'
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: "Checkout main"
+        uses: "actions/checkout@v7.0.1"
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: "Find the latest stable upstream release"
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # releases/latest skips pre-releases (the -b betas)
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/upstream-$tag"
+          sha=$(git rev-parse "upstream-$tag^{commit}")
+          branch="upstream-update/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$sha" HEAD; then
+            echo "Release $tag is already in main."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A pull request for $tag exists already (open, merged or closed)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Merge the release"
+        id: merge
+        if: steps.release.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if git merge --no-ff --no-edit -m "Merge upstream release $TAG" "$SHA"; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            git switch -c "$BRANCH"
+          else
+            # Open the pull request from the release itself; GitHub shows
+            # the conflict, to be resolved locally (FORK.md)
+            git diff --name-only --diff-filter=U > conflicts.txt
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            git switch -c "$BRANCH" "$SHA"
+          fi
+
+      - name: "Set up Python"
+        if: steps.release.outputs.skip == 'false' && steps.merge.outputs.conflict == 'false'
+        uses: "actions/setup-python@v7.1.0"
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: "Tests, lint and privacy checks"
+        if: steps.release.outputs.skip == 'false' && steps.merge.outputs.conflict == 'false'
+        env:
+          BASE: ${{ steps.merge.outputs.base }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          python3 -m pip install -q -r requirements.txt -r requirements-test.txt
+
+          if python3 -m pytest tests/ -q --timeout=60 > pytest.txt 2>&1; then
+            echo "pass" > tests.result
+          else
+            echo "fail" > tests.result
+          fi
+          if python3 -m ruff check custom_components tests > ruff.txt 2>&1; then
+            echo "pass" > lint.result
+          else
+            echo "fail" > lint.result
+          fi
+
+          # Upstream lines added since our last merge that touch the ID number
+          # or the Azure (Masa) lookups: each one needs a look
+          git diff "$BASE...$SHA" -- custom_components \
+            | grep -E '^\+[^+].*(CONF_USER_ID|user_id|get_masa_connection_size|get_masa_equipment|get_masa_lookup|azurewebsites)' \
+            > privacy.txt || true
+
+          # A new iec-api version: list the hosts it contacts, old and new
+          old=$(git show "$BASE:custom_components/iec/manifest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["requirements"][0])')
+          new=$(python3 -c 'import json; print(json.load(open("custom_components/iec/manifest.json"))["requirements"][0])')
+          echo "$old" > lib-old.txt
+          echo "$new" > lib-new.txt
+          if [ "$old" != "$new" ]; then
+            for which in old new; do
+              spec=$(cat "lib-$which.txt")
+              mkdir -p "lib-$which"
+              python3 -m pip download -q --no-deps "$spec" -d "lib-$which"
+              python3 -m zipfile -e lib-$which/*.whl "lib-$which/src"
+              grep -rhoE 'https?://[A-Za-z0-9.-]+' "lib-$which/src" | sort -u > "hosts-$which.txt"
+            done
+            diff hosts-old.txt hosts-new.txt > hosts.diff || true
+          fi
+
+      - name: "Open the pull request"
+        if: steps.release.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          CONFLICT: ${{ steps.merge.outputs.conflict }}
+        run: |
+          git push origin "$BRANCH"
+          notes="https://github.com/$UPSTREAM/releases/tag/$TAG"
+          {
+            if [ "$CONFLICT" = "true" ]; then
+              title="Upstream $TAG: merge conflict, resolve locally"
+              echo "Upstream release [$TAG]($notes) conflicts with our changes in:"
+              echo
+              sed 's/^/- `/; s/$/`/' conflicts.txt
+              echo
+              echo "This branch is upstream's release as is. Resolve it locally (FORK.md, \"Merge locally\") and push to main; then close this pull request."
+            else
+              tests=$(cat tests.result); lint=$(cat lint.result)
+              if [ "$tests" = "pass" ] && [ "$lint" = "pass" ] && [ ! -s privacy.txt ] && [ ! -s hosts.diff ]; then
+                title="Upstream $TAG: checks pass"
+              else
+                title="Upstream $TAG: needs a look"
+              fi
+              echo "Merges upstream release [$TAG]($notes) into main. HACS offers it in Home Assistant once this is merged."
+              echo
+              echo "| Check | Result |"
+              echo "|---|---|"
+              echo "| Tests | $tests ($(tail -n 1 pytest.txt)) |"
+              echo "| Lint (ruff) | $lint |"
+              if [ -s privacy.txt ]; then
+                echo "| New code touching the ID number or the Azure lookup | **$(wc -l < privacy.txt) lines: check below** |"
+              else
+                echo "| New code touching the ID number or the Azure lookup | none |"
+              fi
+              if [ "$(cat lib-old.txt)" = "$(cat lib-new.txt)" ]; then
+                echo "| iec-api | unchanged ($(cat lib-new.txt)) |"
+              elif [ -s hosts.diff ]; then
+                echo "| iec-api | **$(cat lib-old.txt) → $(cat lib-new.txt), hosts changed: check below** |"
+              else
+                echo "| iec-api | $(cat lib-old.txt) → $(cat lib-new.txt), same hosts. Read its changes before merging |"
+              fi
+              if [ -s privacy.txt ]; then
+                echo; echo "### New lines touching the ID number or the Azure lookup"; echo
+                echo '```diff'; head -n 60 privacy.txt; echo '```'
+              fi
+              if [ -s hosts.diff ]; then
+                echo; echo "### iec-api hosts (< old, > new)"; echo
+                echo '```diff'; cat hosts.diff; echo '```'
+              fi
+              if [ "$tests" = "fail" ]; then
+                echo; echo "### Test output (end)"; echo
+                echo '```'; tail -n 40 pytest.txt; echo '```'
+              fi
+              if [ "$lint" = "fail" ]; then
+                echo; echo "### Lint output"; echo
+                echo '```'; head -n 40 ruff.txt; echo '```'
+              fi
+            fi
+          } > body.md
+          gh pr create --base main --head "$BRANCH" --title "$title" --body-file body.md
