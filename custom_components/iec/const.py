@@ -42,6 +42,27 @@ EMPTY_INVOICE = Invoice(
     ],
 )
 CONF_USER_ID = "user_id"
+# Option: keep the ID number in the config entry (the default), or ask for it
+# only when logging in. iec_api's IecClient wants a valid ID to start but uses
+# it only to log in, so without a stored ID a placeholder that passes its
+# checksum fills in.
+CONF_REMEMBER_USER_ID = "remember_user_id"
+PLACEHOLDER_USER_ID = "000000000"
+ENTRY_TITLE_WITHOUT_ID = "IEC Account"
+# Option: the connection size as printed on the bill, e.g. "1X40" or "3X25".
+# When set, it is used instead of looking it up in the Masa API.
+CONF_CONNECTION_SIZE = "connection_size"
+CONNECTION_SIZE_CHOICES = [
+    "1X25",
+    "1X40",
+    "1X50",
+    "1X63",
+    "3X25",
+    "3X40",
+    "3X50",
+    "3X63",
+    "3X80",
+]
 CONF_TOTP_SECRET = "totp_secret"
 CONF_TOTP_TYPE = "otp_type"
 CONF_OTP_METHOD = "otp_method"

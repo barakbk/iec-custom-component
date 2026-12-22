@@ -53,6 +53,7 @@ from .const import (
     CONF_BP_NUMBER_TO_CONTRACT,
     CONF_SELECTED_CONTRACTS,
     CONF_USER_ID,
+    PLACEHOLDER_USER_ID,
     CONTRACT_DICT_NAME,
     CONTRACT_ID_ATTR_NAME,
     DAILY_READINGS_DICT_NAME,
@@ -172,8 +173,10 @@ class IecApiCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self._api_session = aiohttp_client.async_get_clientsession(
             hass, family=socket.AF_INET
         )
+        # The ID number is only used to log in (config flow); when the user
+        # chose not to store it, a placeholder lets IecClient start
         self.api = IecClient(
-            self._entry_data[CONF_USER_ID],
+            self._entry_data.get(CONF_USER_ID) or PLACEHOLDER_USER_ID,
             session=self._api_session,
         )
         self._first_load: bool = True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, TYPE_CHECKING
@@ -22,6 +23,11 @@ else:
 
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.config_validation import multi_select
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from iec_api.iec_client import IecClient
 from iec_api.models.contract import Contract
 from iec_api.masa_api_models.contact_account_user_profile import MainPortalContract
@@ -31,6 +37,10 @@ from iec_api.models.jwt import JWT
 from .const import (
     CONF_AVAILABLE_CONTRACTS,
     CONF_BP_NUMBER,
+    CONF_CONNECTION_SIZE,
+    CONF_REMEMBER_USER_ID,
+    CONNECTION_SIZE_CHOICES,
+    ENTRY_TITLE_WITHOUT_ID,
     CONF_BP_NUMBER_TO_CONTRACT,
     CONF_SELECTED_CONTRACTS,
     CONF_TOTP_SECRET,
@@ -41,6 +51,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 CONTRACT_OPTIONS_KEY = "available_contract_options"
+CONNECTION_SIZE_PATTERN = re.compile(r"^[13]X\d{2,3}$")
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
@@ -48,6 +59,7 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_OTP_METHOD, default="sms"): vol.In(
             {"sms": "SMS", "email": "Email"}
         ),
+        vol.Optional(CONF_REMEMBER_USER_ID, default=True): bool,
     }
 )
 
@@ -86,6 +98,29 @@ async def _validate_login(
         errors["base"] = "invalid_auth"
 
     return errors
+
+
+def remembers_user_id(entry: config_entries.ConfigEntry) -> bool:
+    """Whether the entry keeps the ID number (the default)."""
+    return bool(entry.options.get(CONF_REMEMBER_USER_ID, True))
+
+
+def entry_data_to_store(
+    data: Mapping[str, Any], remember_user_id: bool
+) -> dict[str, Any]:
+    """Entry data to store: the ID number only if the user chose to keep it."""
+    return {
+        key: value
+        for key, value in data.items()
+        if key != CONF_REMEMBER_USER_ID and (remember_user_id or key != CONF_USER_ID)
+    }
+
+
+def entry_title(data: Mapping[str, Any]) -> str:
+    """Return the entry's title, which shows the ID number only when stored."""
+    if data.get(CONF_USER_ID):
+        return f"IEC Account ({data[CONF_USER_ID]})"
+    return ENTRY_TITLE_WITHOUT_ID
 
 
 def _build_contract_label(contract_id: int, address: str | None) -> str:
@@ -225,7 +260,6 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             #     }
             # )
 
-            _LOGGER.debug("User input in step_user: %s", user_input)
             self.data = user_input
             try:
                 self.client = IecClient(
@@ -345,11 +379,22 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     @callback
     def _async_create_iec_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
-        """Create the config entry."""
+        """Create the config entry, with the ID number only if asked to."""
+        remember_user_id = bool(data.get(CONF_REMEMBER_USER_ID, True))
+        entry_data = entry_data_to_store(data, remember_user_id)
         return self.async_create_entry(
-            title=f"IEC Account ({data[CONF_USER_ID]})",
-            data=data,
+            title=entry_title(entry_data),
+            data=entry_data,
+            options={CONF_REMEMBER_USER_ID: remember_user_id},
         )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> IecOptionsFlow:
+        """Options: keeping the ID number, and the connection size."""
+        return IecOptionsFlow()
 
     async def async_step_select_contracts(
         self, user_input: dict[str, Any] | None = None
@@ -418,14 +463,26 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Dialog that informs the user that reauth is required."""
         assert self.reauth_entry
         errors: dict[str, str] = {}
+        stored_user_id = self.reauth_entry.data.get(CONF_USER_ID)
 
         if user_input is not None:
             self.reauth_data = {**self.reauth_entry.data, **user_input}
-            return await self.async_step_reauth_mfa()
+            self.client = None
+            try:
+                self.client = IecClient(
+                    self.reauth_data[CONF_USER_ID],
+                    async_create_clientsession(self.hass),
+                )
+            except ValueError:
+                errors["base"] = "invalid_id"
+            if not errors:
+                return await self.async_step_reauth_mfa()
 
         schema = {
-            vol.Required(
-                CONF_USER_ID, default=self.reauth_entry.data.get(CONF_USER_ID)
+            (
+                vol.Required(CONF_USER_ID, default=stored_user_id)
+                if stored_user_id
+                else vol.Required(CONF_USER_ID)
             ): str,
             vol.Required(
                 CONF_OTP_METHOD,
@@ -447,11 +504,7 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         assert hasattr(self, "reauth_data")
         errors: dict[str, str] = {}
 
-        if not self.client:
-            self.client = IecClient(
-                self.reauth_data[CONF_USER_ID],
-                async_create_clientsession(self.hass),
-            )
+        assert self.client is not None
         client = self.client
 
         if user_input is not None and user_input.get(CONF_TOTP_SECRET) is not None:
@@ -465,7 +518,10 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data.pop(CONF_TOTP_SECRET)
 
                 self.hass.config_entries.async_update_entry(
-                    self.reauth_entry, data=data
+                    self.reauth_entry,
+                    data=entry_data_to_store(
+                        data, remembers_user_id(self.reauth_entry)
+                    ),
                 )
                 await self.hass.config_entries.async_reload(self.reauth_entry.entry_id)
                 return self.async_abort(reason="reauth_successful")  # type: ignore
@@ -489,5 +545,55 @@ class IecConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reauth_mfa",
             description_placeholders={"otp_type": otp_type},
             data_schema=vol.Schema(schema),
+            errors=errors,
+        )
+
+
+class IecOptionsFlow(config_entries.OptionsFlow):
+    """Keeping the ID number, and a manual connection size."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the options."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            size = str(user_input.get(CONF_CONNECTION_SIZE) or "")
+            size = size.strip().upper().replace("*", "X").replace(" ", "")
+            if size and not CONNECTION_SIZE_PATTERN.match(size):
+                errors[CONF_CONNECTION_SIZE] = "invalid_connection_size"
+            else:
+                options: dict[str, Any] = {
+                    CONF_REMEMBER_USER_ID: bool(
+                        user_input.get(CONF_REMEMBER_USER_ID, True)
+                    )
+                }
+                if size:
+                    options[CONF_CONNECTION_SIZE] = size
+                return self.async_create_entry(data=options)
+
+        current_size = self.config_entry.options.get(CONF_CONNECTION_SIZE)
+        size_key = (
+            vol.Optional(CONF_CONNECTION_SIZE, default=current_size)
+            if current_size
+            else vol.Optional(CONF_CONNECTION_SIZE)
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_REMEMBER_USER_ID,
+                        default=remembers_user_id(self.config_entry),
+                    ): bool,
+                    size_key: SelectSelector(
+                        SelectSelectorConfig(
+                            options=CONNECTION_SIZE_CHOICES,
+                            custom_value=True,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            ),
             errors=errors,
         )

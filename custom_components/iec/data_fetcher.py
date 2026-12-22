@@ -32,7 +32,7 @@ from iec_api.models.remote_reading import (
 
 from .bill import _map_meter_kind_to_remote_reading_param, _select_meter_data
 from .commons import find_reading_by_date
-from .const import CONF_BP_NUMBER, CONF_BP_NUMBER_TO_CONTRACT
+from .const import CONF_BP_NUMBER, CONF_BP_NUMBER_TO_CONTRACT, CONF_CONNECTION_SIZE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -423,7 +423,15 @@ class IecDataFetcher:
         return distribution_tariff or 0.0
 
     async def _get_connection_size(self, account_id) -> str | None:
-        """Fetch connection size by account ID, cached per cycle."""
+        """Fetch connection size by account ID, cached per cycle.
+
+        A connection size set in the options is used instead, and then the
+        Masa API (masaapi-wa.azurewebsites.net) isn't called.
+        """
+        manual_size = self._config_entry.options.get(CONF_CONNECTION_SIZE)
+        if manual_size:
+            return manual_size
+
         if not account_id:
             return None
 

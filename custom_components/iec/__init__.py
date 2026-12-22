@@ -8,7 +8,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .config_flow import entry_title, remembers_user_id
+from .const import CONF_USER_ID, DOMAIN
 from .coordinator import IecApiCoordinator
 from .services import async_setup_services
 
@@ -27,7 +28,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: IecConfigEntry) -> bool:
     """Set up IEC from a config entry."""
+    if not remembers_user_id(entry) and CONF_USER_ID in entry.data:
+        # The user chose (in the options) not to keep the ID number: drop it,
+        # and from the title too if the title shows it
+        old_title = entry_title(entry.data)
+        data = {k: v for k, v in entry.data.items() if k != CONF_USER_ID}
+        hass.config_entries.async_update_entry(
+            entry,
+            data=data,
+            title=entry_title(data) if entry.title == old_title else entry.title,
+        )
+
     iec_coordinator = IecApiCoordinator(hass, entry)
+
+    # The entry is also updated on every token refresh: reload only when the
+    # options change
+    options_at_setup = dict(entry.options)
+
+    async def _async_entry_updated(hass: HomeAssistant, entry: IecConfigEntry) -> None:
+        if dict(entry.options) != options_at_setup:
+            await hass.config_entries.async_reload(entry.entry_id)
+
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     entry.runtime_data = iec_coordinator
 
     # Set up the platforms before any data is available; they add their entities

@@ -105,7 +105,8 @@
                 "description": "Enter your User ID (תעודת זהות) and preferred OTP method",
                 "data": {
                     "user_id": "User ID",
-                    "otp_method": "OTP Method"
+                    "otp_method": "OTP Method",
+                    "remember_user_id": "Remember my ID number (uncheck to be asked for it only when logging in)"
                 }
             },
             "mfa": {
@@ -151,6 +152,21 @@
         "initial_refresh_failed": {
             "title": "IEC failed to load data, retrying",
             "description": "The IEC integration ({account}) couldn't load data from the IEC servers, retrying. Its entities will be unavailable until loading succeeds. This message disappears automatically once it does."
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Options",
+                "description": "Connection size: as printed on your IEC bill, like 1X40 or 3X25. When set, it's used for the forecasted bill instead of looking it up online. Turning off \"Remember my ID number\" removes it from Home Assistant; you'll be asked for it when IEC needs you to log in again.",
+                "data": {
+                    "remember_user_id": "Remember my ID number",
+                    "connection_size": "Connection size"
+                }
+            }
+        },
+        "error": {
+            "invalid_connection_size": "Use the size printed on your bill, like 1X40 or 3X25"
         }
     }
 }
